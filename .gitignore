@@ -1,0 +1,24 @@
+# Python
+.venv*/
+__pycache__/
+*.py[cod]
+
+# Test
+.pytest_cache/
+
+# Datasets (downloaded automatically by each experiment)
+datasets/
+
+# Model weights saved during training (not distributed)
+*.pth
+*.pt
+
+# Temporary working directory of paper/make_figures.py
+paper/figures/_work/
+
+# API tokens
+tokens.json
+
+# Editors
+.vscode/
+.ipynb_checkpoints/
