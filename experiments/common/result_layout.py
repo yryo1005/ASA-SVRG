@@ -8,7 +8,7 @@
 
 - データセット：`mushroom`，`a9a`，`cifar10`，`imagewoof`．
 - 手法間で共通の条件：
-  - Mushroom：`{サンプリング方式}_rho{ρ}_eta{η}`（例：`random_reshuffle_rho298.4_eta1.049767e-02`）．
+  - Mushroom：`{サンプリング方式}_rho{ρ}`（例：`random_reshuffle_rho298.4`．$ \eta $ はシードごとに異なるため含めない）．
   - a9a：`{損失}_{サンプリング方式}_eta{η}`（例：`bce_random_reshuffle_eta8.543689e-02`）．
   - CIFAR-10・ImageWoof：`bs{ミニバッチサイズ}_lr{学習率}_lambda{正則化係数}`（例：`bs128_lr0.001_lambda0.0005`）．
 - 手法：`{手法}_{スナップショット}_{内側ループの開始点}`．スナップショットは random，final，average，開始点は
@@ -92,13 +92,14 @@ def image_condition(batch_size: int, learning_rate: float, reg_lambda: float) ->
     return f"bs{batch_size}_lr{learning_rate}_lambda{reg_lambda}"
 
 
-def mushroom_condition(sampling: str, target_rho: float, eta: float) -> str:
+def mushroom_condition(sampling: str, target_rho: float) -> str:
     """
-    概要: Mushroom の実験の手法間で共通の条件のディレクトリ名を作る．
-    引数: sampling (str)．target_rho (float)．目標の縮小率 $ \\rho $．eta (float)．学習率．
-    戻り値: name (str)．例："random_reshuffle_rho298.4_eta1.049767e-02"．
+    概要: Mushroom の実験の手法間で共通の条件のディレクトリ名を作る．学習率 $ \\eta $ はシードごとに異なる
+        （定数をシードの学習データから求める）ため含めず，`config.json` に記録する．
+    引数: sampling (str)．target_rho (float)．目標の縮小率 $ \\rho $．
+    戻り値: name (str)．例："random_reshuffle_rho298.4"．
     """
-    return f"{sampling}_rho{target_rho}_eta{eta:.6e}"
+    return f"{sampling}_rho{target_rho}"
 
 
 def a9a_condition(loss: str, sampling: str, eta: float) -> str:

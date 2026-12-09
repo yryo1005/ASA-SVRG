@@ -7,7 +7,7 @@
 |---|---|---|
 | 表V | Mushroom，random reshuffling の経験的な縮小率 $ \\hat{r} $［$ \\times 10^{-2} $］（10構成 × 7つの $ \\rho $） | `results/mushroom` |
 | 表VI | Mushroom，random reshuffling で目的関数誤差が $ 10^{-12} $ 以下になる $ \\#\\mathrm{grad}/N $ | 同上 |
-| 表VII | Mushroom，独立一様サンプリングの誤差床［$ \\times 10^{-4} $］（最後の20外側ループの中央値） | 同上 |
+| 表VII | Mushroom，独立一様サンプリングの誤差床［$ \\times 10^{-4} $］（最後の20外側ループの算術平均） | 同上 |
 | 表VIII | CIFAR-10（ミニバッチ128）の各構成の学習損失，テスト精度，近似誤差 | `results/cifar10/bs128_*` |
 | 表IX | 各ミニバッチサイズの最終のテスト精度［%］ | `results/cifar10/*`，`results/imagewoof/*` |
 | 表X | 予算の後半のテスト精度の変動［ポイント］ | 同上 |
@@ -136,11 +136,13 @@ def table_v(runs: list) -> list:
     戻り値: lines (list of str)．
     """
     rhos = mc.RHO_CONDITIONS
-    etas = [selected_runs(runs, MUSHROOM_ROWS[0][0], "random_reshuffle", rho)[0]["config"]["eta"] for rho in rhos]
+    # η はシードごとに異なる（定数をシードの学習データから求める）ため，5シードの平均を示す（論文の mean η）
+    etas = [float(np.mean([r["config"]["eta"] for r in selected_runs(runs, MUSHROOM_ROWS[0][0], "random_reshuffle", rho)]))
+            for rho in rhos]
     lines = ["## Table V: Empirical contraction factor r̂ [×10⁻²] on Mushroom (random reshuffling)", "",
              "| Method | Snapshot | Inner start | " + " | ".join(f"ρ = {r:g}" for r in rhos) + " |",
              "|---|---|---|" + "---:|" * len(rhos),
-             "| | | η [×10⁻³] | " + " | ".join(f"{e / 1e-3:.2f}" for e in etas) + " |"]
+             "| | | mean η [×10⁻³] | " + " | ".join(f"{e / 1e-3:.2f}" for e in etas) + " |"]
     for label, method, snapshot, start in MUSHROOM_ROWS:
         cells = [hat_r_cell(selected_runs(runs, label, "random_reshuffle", rho)) for rho in rhos]
         lines.append(f"| {method} | {snapshot} | {start} | " + " | ".join(cells) + " |")
@@ -170,11 +172,11 @@ def table_vi(runs: list) -> list:
 
 def sgd_uniform_floor(rho: float) -> list:
     """
-    概要: SGD の一様サンプリングの目的関数誤差の床（最後の20外側ループの中央値）をシードごとに返す．
+    概要: SGD の一様サンプリングの目的関数誤差の床（最後の20外側ループの算術平均）をシードごとに返す．
     引数: rho (float)．
     戻り値: values (list of float)．
     """
-    pattern = os.path.join(_REPO_ROOT, "results", "mushroom", f"uniform_with_replacement_rho{rho}_*", "SGD", "*",
+    pattern = os.path.join(_REPO_ROOT, "results", "mushroom", f"uniform_with_replacement_rho{rho}", "SGD", "*",
                            "log.json")
     paths = sorted(glob.glob(pattern))
     assert len(paths) == 5, (rho, len(paths))
@@ -182,13 +184,15 @@ def sgd_uniform_floor(rho: float) -> list:
     for path in paths:
         with open(path) as f:
             gap = np.asarray(json.load(f)["objective_gap"], dtype=np.float64)
-        floors.append(float(np.median(gap[-mc.TAIL_WINDOW:])))
+        gap = gap[np.isfinite(gap)]
+        floors.append(float(np.mean(gap[-mc.TAIL_WINDOW:])))
     return floors
 
 
 def table_vii(runs: list) -> list:
     """
-    概要: 表VII（独立一様サンプリングの誤差床［$ \\times 10^{-4} $］）を作る．全勾配の SVRG は丸め誤差の水準なので 0 と書く．
+    概要: 表VII（独立一様サンプリングの誤差床［$ \\times 10^{-4} $］）を作る．誤差床は試行ごとの最後の20外側ループの算術平均である．
+        全勾配の SVRG は近似誤差が恒等的に0で，目的関数誤差も丸め誤差の水準まで下がるため，論文と同じく表から除く．
     引数: runs (list of dict)．
     戻り値: lines (list of str)．
     """
@@ -199,14 +203,14 @@ def table_vii(runs: list) -> list:
              "| SGD | — | — | " + " | ".join(f"{pm(sgd_uniform_floor(r), 1e-4, 1)} | —" for r in rhos) + " |"]
     for label, method, snapshot, start in MUSHROOM_ROWS:
         cells = []
+        if method == "SVRG":
+            continue
         for rho in rhos:
-            if method == "SVRG":
-                cells += ["0", "0"]
-                continue
             selected = selected_runs(runs, label, "uniform_with_replacement", rho)
-            cells += [pm([mc.tail_median(r, key) for r in selected], 1e-4, 2) for key in ("objective_gap", "approx_error")]
+            cells += [pm([mc.tail_mean(r, key) for r in selected], 1e-4, 2) for key in ("objective_gap", "approx_error")]
         lines.append(f"| {method} | {snapshot} | {start} | " + " | ".join(cells) + " |")
-    return lines + [""]
+    return lines + ["", "SVRG is omitted: its approximation error is identically zero and its objective error decreases to "
+                        "the level of rounding error in all five configurations.", ""]
 
 
 def table_viii() -> list:

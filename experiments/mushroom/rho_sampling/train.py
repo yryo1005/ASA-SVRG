@@ -4,7 +4,9 @@ Mushroom（4.1節．図1，表V〜VII）：L2 正則化付きロジスティッ�
 学習率 $ \eta $ は，理論の縮小率 $ \rho $（論文の式(29)）が指定した値になるように定める．random reshuffling では
 $ \rho = 0.5, 0.64, 0.8, 1, 2, 10, 298.4 $，独立一様サンプリングでは $ \rho = 0.5, 1, 298.4 $ を用い，各条件を5シード，
 100外側ループ（ミニバッチ1，内側ループ長 $ K = N_{\mathrm{train}} $）実行する．
-結果は `results/mushroom/{サンプリング方式}_rho{ρ}_eta{η}/{手法}/{シード}/` に保存する．
+定数 $ L $，$ \lambda = \mu $ と学習率 $ \eta $ は，シードごとにその学習データから求める（`compute_seed_constants`．
+$ L = 31.44 $〜$ 32.89 $，$ \lambda = 0.916 $〜$ 0.958 $）．全てのシードで $ \rho $ が指定した値になる．
+結果は `results/mushroom/{サンプリング方式}_rho{ρ}/{手法}/{シード}/` に保存する（$ \eta $ は `config.json` に記録する）．
 
 手法（--methods）：SGD，SVRG（final），NFG_SVRG（final），SVRG_random，NFG_SVRG_random，SVRG_average，ASA_SVRG．
 内側ループの開始点（--inner-starts）：snapshot（reset），last_iterate（continue）．
@@ -49,7 +51,7 @@ from data import load_dataloader  # noqa: E402
 from model import compute_accuracy, compute_gradient, compute_loss, load_model, set_model_params  # noqa: E402
 
 EXPERIMENT_NAME = "ex006_e1_mushroom_rho_sampling"
-# 保存先は results/mushroom/{サンプリング方式}_rho{ρ}_eta{η}/{手法}/{シード}（common/result_layout.py）
+# 保存先は results/mushroom/{サンプリング方式}_rho{ρ}/{手法}/{シード}（common/result_layout.py）
 OUTPUT_ROOT = os.path.join(_REVIEW_ROOT, "results")
 
 INNER_STARTS = ("last_iterate", "snapshot")
@@ -477,7 +479,9 @@ def run_single_experiment(task: dict) -> None:
         "batch_size": BATCH_SIZE,
         "evaluation_point": "snapshot z_s" if method != "SGD" else "current point w_k",
         "L": hyperparams["L"],
+        "L0": hyperparams["L0"],
         "mu": reg_lambda,
+        "constants": "per_seed",
         "N_train": X_train.shape[0],
         "N_test": X_test.shape[0],
         "d": X_train.shape[1],
@@ -493,20 +497,30 @@ def run_single_experiment(task: dict) -> None:
     print(f"[done] {target_dir}", flush=True)
 
 
-def build_hyperparameters(rhos: list) -> dict:
+def compute_seed_constants(seed: int) -> dict:
     """
-    概要: 指定した $ \\rho $ の各値について，対応する学習率 $ \\eta $ と定数（$ L $，$ \\lambda $）を
-        計算する．$ L $，$ \\lambda $ はE0と同一の方法で求める（$ \\lambda = \\mu = 0.03 L_{0} $）．
-    引数: rhos (list of float)．目標の縮小率 $ \\rho $ の値．
-    戻り値: hyperparameters (dict)．キーが `target_rho`，値が eta，rho（$ \\eta $ から計算し直した値），
-        target_rho，reg_lambda，L，hp_name（$ \\rho $ を除く部分）を含む辞書．
+    概要: シードの学習データ（`load_dataloader(seed=seed)`，標準化後）から，
+        $ L_{0} = \\frac{1}{4}\\max_{n}\\|\\tilde{\\mathbf x}_{n}\\|^{2} $，$ \\lambda = \\mu = 0.03 L_{0} $，$ L = L_{0} + \\lambda $ と
+        $ N_{\\mathrm{train}} $ を求める．データの分割はシードで決まるため，定数もシードごとに異なる．
+    引数: seed (int)．データ分割のシード．
+    戻り値: constants (dict)．`L0`，`reg_lambda`，`L`，`N_train`．
     """
-    train_dataloader, _ = load_dataloader(seed=0, batch_size=BATCH_SIZE)
+    train_dataloader, _ = load_dataloader(seed=seed, batch_size=BATCH_SIZE)
     X_train = train_dataloader.dataset.tensors[0].numpy()
-    N_train = X_train.shape[0]
     L0 = compute_smoothness_constant(X_train, reg_lambda=0.0)
     reg_lambda = LAMBDA_RATIO * L0
-    L = L0 + reg_lambda
+    return {"L0": L0, "reg_lambda": reg_lambda, "L": L0 + reg_lambda, "N_train": X_train.shape[0]}
+
+
+def build_hyperparameters(rhos: list, seed: int) -> dict:
+    """
+    概要: シードごとの定数（`compute_seed_constants`）から，指定した $ \\rho $ の各値に対応する学習率 $ \\eta $ を求める．
+    引数: rhos (list of float)．目標の縮小率 $ \\rho $ の値．seed (int)．データ分割のシード．
+    戻り値: hyperparameters (dict)．キーが `target_rho`，値が eta，rho（$ \\eta $ から計算し直した値），
+        target_rho，reg_lambda，L，L0 を含む辞書．
+    """
+    c = compute_seed_constants(seed)
+    L, L0, reg_lambda, N_train = c["L"], c["L0"], c["reg_lambda"], c["N_train"]
     hyperparameters = {}
     for target_rho in rhos:
         eta = solve_eta_for_rho_condition(L, reg_lambda, N_train, target_rho)
@@ -515,8 +529,8 @@ def build_hyperparameters(rhos: list) -> dict:
             "rho": compute_contraction_rate(eta, L, reg_lambda, N_train),
             "target_rho": target_rho,
             "reg_lambda": reg_lambda,
-            "hp_name": f"rho{target_rho}_eta{eta:.6e}_lambda{reg_lambda:.6e}_K{N_train}_epochs{{epochs}}",
             "L": L,
+            "L0": L0,
         }
     return hyperparameters
 
@@ -537,15 +551,15 @@ def build_tasks(methods, samplings, rhos, inner_starts, seeds, epochs, output_ro
         output_root (str)．結果の保存先のルート．
     戻り値: tasks (list of dict)．
     """
-    hyperparameters = build_hyperparameters(rhos)
+    hyperparameters = {seed: build_hyperparameters(rhos, seed) for seed in seeds}
     tasks = []
     for method, sampling in itertools.product(methods, samplings):
         allowed_rhos = rhos if sampling == "random_reshuffle" else \
             [r for r in rhos if r in UNIFORM_WITH_REPLACEMENT_RHOS]
         method_inner_starts = ["none"] if method == "SGD" else inner_starts
         for target_rho, inner_start, seed in itertools.product(allowed_rhos, method_inner_starts, seeds):
-            hyperparams = hyperparameters[target_rho]
-            condition = result_layout.mushroom_condition(sampling, target_rho, hyperparams["eta"])
+            hyperparams = hyperparameters[seed][target_rho]
+            condition = result_layout.mushroom_condition(sampling, target_rho)
             label = result_layout.convex_label(method, None if method == "SGD" else inner_start)
             target_dir = result_layout.run_dir(output_root, "mushroom", condition, label, seed)
             if any(t["target_dir"] == target_dir for t in tasks):
@@ -585,9 +599,9 @@ def main() -> None:
     args = parse_args()
     tasks = build_tasks(args.methods, args.samplings, args.rhos, args.inner_starts, args.seeds, args.epochs,
                         os.path.abspath(args.output_root))
-    if tasks:
-        h = tasks[0]["hyperparams"]
-        print(f"L = {h['L']:.6f}, lambda = {h['reg_lambda']:.6f}", flush=True)
+    for seed in args.seeds:
+        h = build_hyperparameters(args.rhos[:1], seed)[args.rhos[0]]
+        print(f"seed {seed}: L0 = {h['L0']:.6f}, L = {h['L']:.6f}, lambda = {h['reg_lambda']:.6f}", flush=True)
     num_workers = max(1, min(args.workers, len(tasks)))
     print(f"タスク数: {len(tasks)}，並列プロセス数: {num_workers}", flush=True)
     with Pool(processes=num_workers) as pool:

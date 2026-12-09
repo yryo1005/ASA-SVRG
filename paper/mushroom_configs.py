@@ -5,7 +5,8 @@ Mushroom（4.1節）の10構成の定義（`CONFIGS`）と，表V〜VII の値�
 - 経験的な縮小率 $ \hat{r} $（`hat_r_lsq`）：シードごとに，$ \Delta_{s} = f({\mathbf z}_{s}) - f({\mathbf w}^{*}) $ が
   外側ループ1から続けて $ 10^{-12} $ より大きい範囲で $ \log \Delta_{s} $ を $ s $ に最小二乗で直線あてはめし，
   傾き $ a_{c} $ から $ \exp(a_{c}) $ を求める（3点未満のシードは除く）．
-- 到達の $ \#\mathrm{grad}/N $（`reach_grad_n`），最後の20外側ループの中央値（`tail_median`），平均 ± 標準誤差（`mean_se`）．
+- 到達の $ \#\mathrm{grad}/N $（`reach_grad_n`），最後の20外側ループの算術平均（`tail_mean`．表VII の誤差床）と中央値（`tail_median`），
+  平均 ± 標準誤差（`mean_se`）．
 """
 
 import json
@@ -18,7 +19,7 @@ REVIEW_ROOT = os.path.dirname(_PROGRAMS_DIR)
 OUTPUTS_DIR = os.path.join(REVIEW_ROOT, "results")
 EXPERIMENT_DIR = os.path.join(OUTPUTS_DIR, "mushroom")
 
-# ．
+# 10構成：(表示名, 手法名, inner_start, E11 で追加した構成か)
 CONFIGS = [
     ("SVRG / random / reset", "SVRG_random", "snapshot", False),
     ("SVRG / random / continue", "SVRG_random", "last_iterate", True),
@@ -129,6 +130,17 @@ def tail_median(run: dict, key: str, window: int = TAIL_WINDOW) -> float:
     values = np.asarray(run["log"][key], dtype=np.float64)
     values = values[np.isfinite(values)]
     return float(np.median(values[-window:])) if values.size else float("nan")
+
+
+def tail_mean(run: dict, key: str, window: int = TAIL_WINDOW) -> float:
+    """
+    概要: 最後の `window` 外側ループ（有限の値）の算術平均を返す．論文の表VII の誤差床（observed error floor）の定義である．
+    引数: run (dict)．key (str)．window (int)．
+    戻り値: value (float)．有限の値が無い場合は NaN．
+    """
+    values = np.asarray(run["log"][key], dtype=np.float64)
+    values = values[np.isfinite(values)]
+    return float(np.mean(values[-window:])) if values.size else float("nan")
 
 
 def mean_se(values) -> tuple:

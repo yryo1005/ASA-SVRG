@@ -8,7 +8,7 @@
 > "Averaged Snapshots and Approximated Full Gradients for the Stochastic Variance-Reduced Gradient Method,"
 > *Nonlinear Theory and Its Applications, IEICE (NOLTA)*.
 
-論文の全ての図（図1〜3，図B-1〜B-6）と実験結果の全ての表（表V〜XI）は，`results/` のログから作り直すことができる．また，全ての実験は `experiments/` のプログラムで再実行できる．
+論文の全ての図（図1〜3，図B-1〜B-6），実験結果の全ての表（表V〜XI），論文の本文と査読への回答書に書いた実験の数値は，`results/` のログから作り直すことができる．また，全ての実験は `experiments/` のプログラムで再実行できる．
 
 ## 手法
 
@@ -37,6 +37,7 @@ ASA-SVRG/
 ├── paper/                        # 論文の図表を作り直すスクリプト
 │   ├── make_figures.py           # -> paper/figures/（図1〜3，図B-1〜B-6，PDF と PNG）
 │   ├── make_tables.py            # -> paper/tables/tables.md（表V〜XI）
+│   ├── text_values.py            # -> paper/tables/text_values.md（本文と回答書の数値）
 │   ├── figures/                  # results/ から作った図（論文の図と同一）
 │   └── tables/                   # results/ から作った表
 ├── tools/compare_logs.py         # 再実行のログと results/ のログを比較する
@@ -56,7 +57,7 @@ results/{データセット}/{手法間で共通の条件}/epoch_time/{手法}/r
 
 | データセット | 手法間で共通の条件 | 例 |
 |---|---|---|
-| `mushroom` | `{サンプリング方式}_rho{ρ}_eta{η}` | `random_reshuffle_rho298.4_eta1.049767e-02` |
+| `mushroom` | `{サンプリング方式}_rho{ρ}` | `random_reshuffle_rho298.4` |
 | `a9a` | `{損失}_{サンプリング方式}_eta{η}` | `bce_uniform_with_replacement_eta8.543689e-02` |
 | `cifar10`，`imagewoof` | `bs{ミニバッチサイズ}_lr{学習率}_lambda{λ}` | `bs128_lr0.001_lambda0.0005` |
 
@@ -78,6 +79,7 @@ final のスナップショットでは reset と continue が同じ計算にな
 | 論文 | 結果 | プログラム |
 |---|---|---|
 | 図1，表V，VI，VII | `results/mushroom/*`（10構成と SGD．random reshuffling は7つの $\rho$，一様サンプリングは3つの $\rho$） | `experiments/mushroom/rho_sampling` |
+| 本文と回答書の数値 | `results/*` | `paper/text_values.py`，`paper/mushroom_gradient_variance.py`，`paper/a9a_uniform_floor.py`（後述） |
 | 図2，表VIII | `results/cifar10/bs128_lr0.001_lambda0.0005/*` | `experiments/cifar10/reset_continue_bs128`（SVRG・NFG-SVRG の random，ASA-SVRG），`snapshot_factorial_bs128`（SVRG・NFG-SVRG の final，SVRG の average・reset），`svrg_average_continue_bs128`（SVRG の average・continue），`batch_sizes`（SGD） |
 | 図3 | `results/imagewoof/bs128_lr0.001_lambda0.0005/{SGD,SVRG_final,NFG-SVRG_final,ASA-SVRG_reset,ASA-SVRG_continue}` | `experiments/imagewoof/walltime_bs128`（5手法をシードごとに1周ずつ交互に実行） |
 | 表IX，X，図B-3，B-4 | `results/cifar10/bs{32,128,512}_lr0.001_lambda0.0005/{SGD,SVRG_final,NFG-SVRG_final,ASA-SVRG_reset,ASA-SVRG_continue}` | `experiments/cifar10/batch_sizes`（SGD，ミニバッチ32・512 の ASA-SVRG の continue），`final_snapshot_bs32_512`，`asa_reset_bs32_512`，および上記のミニバッチ128 のプログラム |
@@ -87,7 +89,7 @@ final のスナップショットでは reset と continue が同じ計算にな
 | 図B-2（BCE 損失） | `results/a9a/bce_*/*` | `experiments/a9a/main`，`experiments/a9a/supplement`（SVRG・NFG-SVRG の random），`experiments/a9a/bce_uniform`（一様サンプリング） |
 
 `results/` の各セルは，ちょうど1つのプログラムを既定のオプションで実行して作られたものであり，各試行は1度だけ現れる．
-試行を作った実験は，その `config.json` の `experiment` に記録されている（例：`experiments/mushroom/rho_sampling` は `ex006_e1_mushroom_rho_sampling`）．
+試行を作った実験は，その `config.json` の `experiment` に記録されている．`experiments/mushroom/rho_sampling` の試行は，シード0が `ex006_e1_mushroom_rho_sampling`，シード1〜4が `ex018_e13_mushroom_per_seed_constants` と記録されている．どちらも現在の `train.py` の計算であり，$L$，$\lambda = \mu$，$\eta$ をシードごとにその学習データから求める（$L = 31.44$〜$32.89$）ため，全てのシードで $\rho$ が指定した値になる．各試行の学習率は `config.json` にある．
 論文に載せていないセルもある（例：CIFAR-10 と ImageWoof の random スナップショットの SVRG・NFG-SVRG）．`imagewoof/bs512_lr0.001_lambda0.0005/{SVRG,NFG-SVRG}_random_reset` にはシード0だけがある．
 `cifar10/bs{32,512}` と `imagewoof/bs{32,128,512}` の `*_random_continue` と `ASA-SVRG_continue`（ImageWoof・ミニバッチ128 を除く）は `batch_sizes/train.py` で実行したものである．これらの `config.json` には `inner_start` の項目が無いが，開始点は continue である．
 
@@ -117,7 +119,13 @@ python paper/make_tables.py    # 表V〜XI -> paper/tables/tables.md
 ```
 
 matplotlib 3.11.2（`requirements_paper.txt`）を用いると，作られる図は論文の図と画素単位で一致する．他の版の matplotlib でも同じ曲線が描かれるが，目盛りの表示がわずかに異なる．
-本文で引用している $\sigma^2/K$ と一様サンプリングでの誤差床の値は，次のコマンドで計算できる．
+表V〜XI に無い，論文の本文と査読への回答書に書いた実験の数値（個々の試行の縮小率 $r_c$，図1(B) のテストの正解数の一致，学習が崩れた NFG-SVRG の勾配のノルム，図3 の 300 s・600 s での精度，1勾配あたりの時間など）は，次のコマンドで計算できる．
+
+```bash
+python paper/text_values.py    # -> paper/tables/text_values.md（各値を論文の丸めた値と並べる）
+```
+
+$\sigma^2/K$ と一様サンプリングで観測された誤差床（4.1節，付録B.1）の値は，次のコマンドで計算できる（`mushroom_gradient_variance.py` は実験のデータの読み込みに PyTorch を使う）．
 
 ```bash
 python -I paper/mushroom_gradient_variance.py experiments/mushroom/rho_sampling results/mushroom paper/tables/mushroom_gradient_variance.md
@@ -132,7 +140,7 @@ python paper/a9a_uniform_floor.py --output paper/tables/a9a_uniform_floor.md
 # 4.1節：Mushroom（CPU）．1つの構成を短く実行する例
 python experiments/mushroom/rho_sampling/train.py --methods ASA_SVRG --inner-starts last_iterate \
     --rhos 298.4 --samplings random_reshuffle --seeds 0 --epochs 3 --workers 1 --output-root /tmp/rerun
-# -> /tmp/rerun/mushroom/random_reshuffle_rho298.4_eta1.049767e-02/ASA-SVRG_continue/0/
+# -> /tmp/rerun/mushroom/random_reshuffle_rho298.4/ASA-SVRG_continue/0/
 
 # 再実行の結果を保存されている結果と比較する（既定はビット単位の一致．異なる環境で再実行した場合は --atol を使う）
 python tools/compare_logs.py --new-root /tmp/rerun --reference-root results --atol 1e-12
@@ -162,7 +170,7 @@ python experiments/imagewoof/walltime_bs128/train.py --output-root /tmp/rerun
 pytest tests
 ```
 
-テストでは，`paper/make_tables.py` が `results/` から `paper/tables/tables.md` を作り直せること，`paper/make_figures.py` が9つの図を描けること，Mushroom の実験の短い再実行が保存されている結果と一致することを確かめる．
+テストでは，`paper/make_tables.py` と `paper/text_values.py` が `results/` から `paper/tables/tables.md` と `paper/tables/text_values.md` を作り直せること，`paper/make_figures.py` が9つの図を描けること，Mushroom の実験の短い再実行（シード0と1）が保存されている結果と一致することを確かめる．
 
 ## 注意
 

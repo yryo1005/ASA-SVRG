@@ -1,5 +1,5 @@
 r"""
-a9a の BCE 損失（付録B.1）の独立一様サンプリングでの誤差床（最後の20外側ループの中央値）と，最適解における確率的勾配の
+a9a の BCE 損失（付録B.1）の独立一様サンプリングでの誤差床（最後の20外側ループの算術平均）と，最適解における確率的勾配の
 分散 $ \sigma^{2} $ から求めた $ \sigma^{2}/K $ を計算し，Markdown にまとめる（本文の値）．
 
 使い方（リポジトリのルートで）:
@@ -48,19 +48,19 @@ def _as_float_array(values: list) -> np.ndarray:
     return np.array([np.nan if v is None else v for v in values], dtype=np.float64)
 
 
-def tail_median(values: list, window: int = TAIL_WINDOW) -> float:
+def tail_mean(values: list, window: int = TAIL_WINDOW) -> float:
     """
-    概要: 有限の値だけを残した系列の最後の `window` 点の中央値（誤差床）を返す（`analysis_e1.tail_median` と同一）．
+    概要: 有限の値だけを残した系列の最後の `window` 点の算術平均（誤差床．論文の表VII と同じ定義）を返す．
     引数:
         values (list of float)．長さ T（外側ループ0〜）．
         window (int) = TAIL_WINDOW．
-    戻り値: median (float)．有限の値が無い場合は NaN．
+    戻り値: mean (float)．有限の値が無い場合は NaN．
     """
     array = _as_float_array(values)
     array = array[np.isfinite(array)]
     if array.size == 0:
         return float("nan")
-    return float(np.median(array[-window:]))
+    return float(np.mean(array[-window:]))
 
 
 def mean_and_standard_error(values: list) -> tuple:
@@ -155,8 +155,8 @@ def summarize_run(run: dict, method: str) -> dict:
     log = run["log"]
     terminated = log.get("terminated", [])
     return {
-        "objective_floor": tail_median(log["objective_gap"]),
-        "approx_floor": tail_median(log["approx_error"]) if method in APPROX_METHODS else float("nan"),
+        "objective_floor": tail_mean(log["objective_gap"]),
+        "approx_floor": tail_mean(log["approx_error"]) if method in APPROX_METHODS else float("nan"),
         "terminated": bool(terminated[-1]) if terminated else False,
         "final_accuracy": float(log["accuracy"][-1]),
         "recorded_epochs": len(log["epoch"]) - 1,
@@ -267,6 +267,8 @@ def sigma_table(sigma_rows: dict, uniform_rows: dict) -> list:
     lines.append(f"| 平均 ± 標準誤差 | {_fmt_mean_se(columns['sigma_sq'])} | {_fmt_mean_se(columns['sigma_sq_over_k'])} | — | "
                  f"{_fmt_mean_se(columns['nfg'])} | {_fmt_mean_se(columns['asa'])} | "
                  f"{_fmt_ratio(columns['nfg_ratio'])} | {_fmt_ratio(columns['asa_ratio'])} |")
+    nfg_mean, asa_mean = float(np.mean(columns["nfg"])), float(np.mean(columns["asa"]))
+    lines += ["", f"ASA-SVRG の近似誤差の床は NFG-SVRG の床より {1 - asa_mean / nfg_mean:.1%} 低い（5シードの平均の比）．"]
     return lines
 
 
@@ -313,7 +315,7 @@ def build_summary(uniform_rows: dict, rr_rows: dict, sigma_rows: dict, uniform_r
         "",
         f"条件：$ \\eta = {config['eta']:.6e} $（$ 0.99/(3L) $，$ \\rho = {config['rho']:.2f} $），$ \\lambda = {config['reg_lambda']:.6g} $，"
         f"$ K = N = {config['K']} $，ミニバッチサイズ1，外側ループ数100，シード0〜4．サンプリングは `uniform_with_replacement`．",
-        "誤差床は，有限の値だけを残した系列の最後の20点（打ち切りが無ければ外側ループ81〜100）の中央値である（Mushroom の表VII と同じ定義）．"
+        "誤差床は，有限の値だけを残した系列の最後の20点（打ち切りが無ければ外側ループ81〜100）の算術平均である（Mushroom の表VII と同じ定義）．"
         "値は5シードの平均 ± 標準誤差（`ddof=1`）である．",
         "",
         "## 表1：誤差床（一様サンプリングと random reshuffling）",
