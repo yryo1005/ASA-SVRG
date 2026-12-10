@@ -1,16 +1,18 @@
 r"""
 論文の本文と査読への回答書に書いた数値のうち，表V〜XI と図に無いものを `results/` のログから計算し，Markdown で保存するスクリプト．
 
-各行は，論文の節，数値の内容，論文（または回答書）に書いた値，ログから計算した値である．計算の定義は各関数の docstring にある．
-論文の値は丸めた値であり，「論文の値」の列は比較のために書き写したものである（計算には使わない）．
+各行は，論文の節，数値の内容，論文（または回答書）に書いた値，ログから計算した値である．論文の値は丸めた値であり，
+「論文の値」の列は比較のために書き写したものである（計算には使わない）．
 
-| 節 | 内容 | 関数 |
-|---|---|---|
-| 4.1節（Mushroom） | seed ごとの定数，個々の試行の $ r_{c} $，¶ の値，一様サンプリングの SVRG の $ \hat{r} $，テストの正解数の一致，最後の精度，表VII の reset と continue の差，平均勾配への置き換えによる到達の変化 | `mushroom_values` |
-| 4.2節（CIFAR-10，ミニバッチ128） | 全勾配を平均勾配に置き換えたときの精度の変化，学習が崩れた NFG-SVRG の勾配のノルム，表VIII の近似誤差の seed ごとの値 | `cifar10_bs128_values` |
-| 4.3節（ImageWoof，実時間） | 1エポックの時間，予算までの実時間，300 s・600 s での精度，40% に達する時刻，最初の全勾配の時間，5周の時間の差 | `walltime_values` |
-| 4.4節 | 表IX の差，SGD の評価間隔2の揺らぎ，1勾配あたりの時間，繰り返しの計測の差，ミニバッチ32 の発散 | `batch_size_values` |
-| 付録B.1〜B.3 | a9a（MSE）の勾配のノルムと精度，ミニバッチ32 の精度の山と近似誤差 | `appendix_values` |
+計算の定義は，論文の作業時にその数値を求めた集計と同じである（各関数の docstring に出どころを書いた）．
+
+| 節 | 内容 | 関数 | 論文の作業時の集計 |
+|---|---|---|---|
+| 4.1節（Mushroom） | シードごとの定数，$ r_{c} $ と $ \hat{r} $，到達，テストの正解数の一致，最後の精度，誤差床の範囲，表VII の reset と continue の差 | `mushroom_values` | E13 の集計（`analysis_e13.py` の `text_numbers`，`derived_numbers`，`rc_check_table`，`accuracy_coincidence`），reset と continue の確認 |
+| 4.2節（CIFAR-10，ミニバッチ128） | 全勾配を平均勾配に置き換えたときの精度の変化，学習が崩れた NFG-SVRG の勾配のノルム，表VIII の近似誤差の seed ごとの値 | `cifar10_bs128_values` | 表VIII の集計（`make_report091_e2.py`），E13 の集計（`collapse_rows`，`table_viii_source`） |
+| 4.3節（ImageWoof，実時間） | 1エポックの時間，予算までの実時間，300 s・600 s での精度，40% に達する時刻，最初の全勾配の時間，5周の時間の差 | `walltime_values` | 図3 の集計（`make_report114.py`，`analysis_ex016.py`） |
+| 4.4節 | 表IX・X から導く差と範囲，SGD の評価間隔2の揺らぎ，1勾配あたりの時間，繰り返しの計測の差，ミニバッチ32 の発散 | `batch_size_values` | 表IX・X の集計（`make_report100_e6_e7.py`），E13 の集計（`sgd_fluctuation_table`），表XI の集計（`make_report095_time_table.py`） |
+| 付録B.1〜B.3 | a9a（MSE）の勾配のノルムと精度，停止と停滞，ミニバッチ32 の精度の山と近似誤差，勾配のノルムの比 | `appendix_values` | 付録の図の集計（`make_report098_e8.py`，`make_report100_e6_e7.py`）と論文の作業時の確認 |
 
 使い方（リポジトリのルートで）:
     python paper/text_values.py [--output paper/tables/text_values.md]
@@ -64,16 +66,6 @@ def span(values, fmt: str = "{:.2f}") -> str:
     return low if low == high else f"{low}–{high}"
 
 
-def mean_se(values) -> tuple:
-    """
-    概要: 平均と標準誤差（ddof=1）を返す．
-    引数: values (iterable of float)．
-    戻り値: (mean, se) の組．
-    """
-    arr = np.asarray(list(values), dtype=np.float64)
-    return float(arr.mean()), float(arr.std(ddof=1) / np.sqrt(arr.size))
-
-
 def load_json(path: str) -> dict:
     """
     概要: JSON ファイルを読み込む．
@@ -85,171 +77,209 @@ def load_json(path: str) -> dict:
 
 
 # ---------------------------------------------------------------- 4.1節（Mushroom）
+# 計算の定義は，論文の数値を求めた E13 の集計（`analysis_e13.py` の `text_numbers`，`derived_numbers`，`rc_check_table`，
+# `accuracy_coincidence`，`final_accuracies`）と同じである．$ r_{c} $，到達，床は `mushroom_configs` の関数で求める．
 
-def load_mushroom() -> list:
-    """
-    概要: Mushroom の10構成の全試行を読み込み，横軸を論文の数え方の $ \\#\\mathrm{grad}/N $ にする．
-    引数: なし．
-    戻り値: runs (list of dict)．`mushroom_configs.load_runs` の戻り値．
-    """
-    runs = mc.load_runs(os.path.join(RESULTS, "mushroom"))
-    for run in runs:
-        run["x"] = grad_per_n(run["log"]["oracle_calls"], run["config"]["N_train"])
-    return runs
-
-
-def individual_rate(run: dict):
-    """
-    概要: 1試行の $ r_{c} $ を返す．3点以上で最小二乗ができればその値，$ \\Delta_{s} > 10^{-12} $ が2点だけなら
-        $ \\Delta_{2}/\\Delta_{1} $（表V の ¶）である．
-    引数: run (dict)．
-    戻り値: (r_c, two_point) の組 (float, bool)．
-    """
-    value = mc.hat_r_lsq(run)
-    if value is not None:
-        return value, False
-    delta = run["log"]["objective_gap"]
-    return float(delta[2] / delta[1]), True
+# 3つの Algorithm の構成（random・reset の SVRG と NFG-SVRG，reset の ASA-SVRG）
+ALGORITHM_CONFIGS = {"SVRG": ("SVRG_random", "snapshot"), "NFG-SVRG": ("NFG_SVRG_random", "snapshot"),
+                     "ASA-SVRG": ("ASA_SVRG", "snapshot")}
+# 全勾配から平均勾配への置き換えの組：(全勾配の構成, 平均勾配の構成)
+AVERAGE_PAIRS = [(("SVRG_average", s), ("ASA_SVRG", s)) for s in ("snapshot", "last_iterate")]
+RANDOM_FINAL_PAIRS = [(("SVRG_random", "snapshot"), ("NFG_SVRG_random", "snapshot")),
+                      (("SVRG_random", "last_iterate"), ("NFG_SVRG_random", "last_iterate")),
+                      (("SVRG", "snapshot"), ("NFG_SVRG", "snapshot"))]
+SVRG_CONFIGS = [("SVRG_random", "snapshot"), ("SVRG_random", "last_iterate"), ("SVRG", "snapshot"),
+                ("SVRG_average", "snapshot"), ("SVRG_average", "last_iterate")]
+NFG_CONFIGS = [("NFG_SVRG_random", "snapshot"), ("NFG_SVRG_random", "last_iterate"), ("NFG_SVRG", "snapshot")]
+ASA_CONFIGS = [("ASA_SVRG", "snapshot"), ("ASA_SVRG", "last_iterate")]
 
 
-def mushroom_constants() -> list:
+def mushroom_constants(runs: list) -> list:
     """
-    概要: seed ごとの定数 $ L $，$ \\lambda = \\mu $ と，$ \\rho = 298.4 $ の学習率の範囲（4.1節）．
-    引数: なし．
+    概要: シードごとの定数 $ L $，$ \\lambda = \\mu $ と，$ \\rho = 298.4 $ の学習率の範囲（4.1節）．値は各試行の `config.json` にある．
+    引数: runs (list of dict)．
     戻り値: rows (list of dict)．
     """
-    configs = [load_json(p) for p in sorted(glob.glob(os.path.join(
-        RESULTS, "mushroom", "random_reshuffle_rho298.4", "ASA-SVRG_reset", "*", "config.json")))]
-    L = [c["L"] for c in configs]
-    lam = [c["reg_lambda"] for c in configs]
-    eta = [c["eta"] for c in configs]
-    return [row("4.1", "L over the seeds", "31.44–32.89", span(L)),
-            row("4.1", "λ = μ over the seeds", "0.916–0.958", span(lam, "{:.3f}")),
-            row("4.1", "η = 0.99/(3L) for ρ = 298.4 [×10⁻²]", "1.003–1.050", span(np.array(eta) / 1e-2, "{:.3f}"))]
+    configs = [r["config"] for r in mc.select(runs, "ASA_SVRG", "snapshot", "random_reshuffle", 298.4)]
+    return [row("4.1", "L over the seeds", "31.44–32.89", span([c["L"] for c in configs])),
+            row("4.1", "λ = μ over the seeds", "0.916–0.958", span([c["reg_lambda"] for c in configs], "{:.3f}")),
+            row("4.1", "η = 0.99/(3L) for ρ = 298.4 [×10⁻²]", "1.003–1.050",
+                span([c["eta"] / 1e-2 for c in configs], "{:.3f}"))]
 
 
 def mushroom_rates(runs: list) -> list:
     """
-    概要: random reshuffling の 350 試行の $ r_{c} $ と $ \\rho $ の関係，¶ の値，一様サンプリングの SVRG（random，reset）の
-        $ \\hat{r} $（4.1節，回答書 A-2）．
+    概要: random reshuffling の $ r_{c} $ と $ \\hat{r} $ に関する4.1節と回答書 A-2 の数値（`derived_numbers`，`rc_check_table`）．
     引数: runs (list of dict)．
     戻り値: rows (list of dict)．
     """
-    rates = []
-    for (_, method, inner_start, _), rho in ((c, r) for c in mc.CONFIGS for r in mc.RHO_CONDITIONS):
-        for run in mc.select_runs(runs, method, inner_start, "random_reshuffle", rho):
-            value, _ = individual_rate(run)
-            rates.append((rho, value))
-    rho_arr, rc = np.array([r for r, _ in rates]), np.array([v for _, v in rates])
-    means = {}
-    for (name, method, inner_start, _), rho in ((c, r) for c in mc.CONFIGS for r in mc.RHO_CONDITIONS):
-        means[(name, rho)] = np.mean([individual_rate(r)[0] for r in
-                                      mc.select_runs(runs, method, inner_start, "random_reshuffle", rho)])
-    mean_values = np.array(list(means.values()))
-    mean_rhos = np.array([rho for _, rho in means])
-    pilcrow = [individual_rate(r) for r in mc.select_runs(runs, "SVRG_average", "snapshot", "random_reshuffle", 298.4)]
-    rows = [row("4.1", "trials with r_c < ρ", "350 of 350", f"{int(np.sum(rc < rho_arr))} of {rc.size}"),
-            row("4.1", "max r_c; max r_c/ρ", "0.30; 0.59", f"{rc.max():.2f}; {np.max(rc / rho_arr):.2f}"),
-            row("A-2", "max r_c for ρ ≥ 1", "0.14", f"{rc[rho_arr >= 1].max():.2f}"),
+    def hr(config, rho, sampling="random_reshuffle"):
+        return mc.mean_se([mc.hat_r_seed(r) for r in mc.select(runs, *config, sampling, rho)])
+
+    def reach(config, rho):
+        return mc.mean_se([mc.reach_grad_n(r) for r in mc.select(runs, *config, "random_reshuffle", rho)])[0]
+
+    configs = [(m, s) for _, m, s, _ in mc.CONFIGS]
+    trials = [(mc.hat_r_seed(r), rho) for c in configs for rho in mc.RHO_CONDITIONS
+              for r in mc.select(runs, *c, "random_reshuffle", rho)]
+    trials = [(v, rho) for v, rho in trials if v is not None]
+    means = [(hr(c, rho)[0], rho) for c in configs for rho in mc.RHO_CONDITIONS]
+    n_reached = sum(mc.reach_grad_n(r) is not None for c in configs for rho in mc.RHO_CONDITIONS
+                    for r in mc.select(runs, *c, "random_reshuffle", rho))
+    pilcrow = mc.select(runs, "SVRG_average", "snapshot", "random_reshuffle", 298.4)
+    alg = {name: {rho: hr(c, rho)[0] / 1e-2 for rho in mc.RHO_CONDITIONS} for name, c in ALGORITHM_CONFIGS.items()}
+    best = [f"{rho:g}: {min(alg, key=lambda n: alg[n][rho])}" for rho in mc.RHO_CONDITIONS]
+    svrg_best = []
+    for rho in mc.RHO_CONDITIONS:
+        c = min(SVRG_CONFIGS, key=lambda c: hr(c, rho)[0])
+        if c[0] == "SVRG_average":
+            svrg_best.append(f"{rho:g} ({mc.CONFIGS[[x[1:3] for x in mc.CONFIGS].index(c)][0].split(' / ')[2]})")
+    rows = [row("4.1", "¶ SVRG (average, reset), ρ = 298.4: r̂ [×10⁻⁴]; s_end of the seeds", "1.42; 2",
+                f"{hr(('SVRG_average', 'snapshot'), 298.4)[0] / 1e-4:.2f}; "
+                + ", ".join(str(v) for v in sorted({mc.s_end_of(r) for r in pilcrow}))),
+            row("4.1", "trials that reach 10⁻¹² under random reshuffling", "all 350", f"{n_reached} of {len(trials)}"),
+            row("4.1", "#grad/N to reach 10⁻¹² at ρ = 298.4: ASA-SVRG, SVRG, NFG-SVRG", "11.6, 19.2, 25.2",
+                ", ".join(f"{reach(ALGORITHM_CONFIGS[n], 298.4):.1f}" for n in ("ASA-SVRG", "SVRG", "NFG-SVRG"))),
+            row("4.1", "trials with r_c < ρ", "all 350", f"{sum(v < rho for v, rho in trials)} of {len(trials)}"),
+            row("4.1", "max r_c; max r_c/ρ", "0.30; 0.59",
+                f"{max(v for v, _ in trials):.2f}; {max(v / rho for v, rho in trials):.2f}"),
             row("4.1", "max r̂ (Table V); max r̂/ρ", "0.18; 0.36",
-                f"{mean_values.max():.2f}; {np.max(mean_values / mean_rhos):.2f}"),
-            row("4.1", "¶ SVRG (average, reset), ρ = 298.4: r̂ from Δ₂/Δ₁", "1.42 × 10⁻⁴",
-                f"{np.mean([v for v, _ in pilcrow]) / 1e-4:.2f} × 10⁻⁴ (two-point seeds: {sum(t for _, t in pilcrow)} of 5)")]
-    for rho in (1.0, 298.4):
-        values = [mc.hat_r_lsq(r) for r in mc.select_runs(runs, "SVRG_random", "snapshot", "uniform_with_replacement", rho)]
-        m, s = mean_se(values)
-        paper = "(0.29 ± 0.20) × 10⁻²" if rho == 1.0 else "(0.87 ± 0.12) × 10⁻²"
+                f"{max(v for v, _ in means):.2f}; {max(v / rho for v, rho in means):.2f}"),
+            row("A-2", "max r_c for ρ ≥ 1", "0.14", f"{max(v for v, rho in trials if rho >= 1):.2f}")]
+    for rho, paper in ((1.0, "(0.29 ± 0.20) × 10⁻²"), (298.4, "(0.87 ± 0.12) × 10⁻²")):
+        m, se, _ = hr(("SVRG_random", "snapshot"), rho, "uniform_with_replacement")
         rows.append(row("4.1", f"SVRG (random, reset), uniform sampling, ρ = {rho:g}: r̂", paper,
-                        f"({m / 1e-2:.2f} ± {s / 1e-2:.2f}) × 10⁻²"))
+                        f"({m / 1e-2:.2f} ± {se / 1e-2:.2f}) × 10⁻²"))
+    asa, svrg, nfg = alg["ASA-SVRG"], alg["SVRG"], alg["NFG-SVRG"]
+    rows += [row("4.1", "r̂ of ASA-SVRG (reset): ρ = 0.5; ρ ≥ 2 [×10⁻²]", "1.38; 0.14–0.18",
+                 f"{asa[0.5]:.2f}; {span([asa[r] for r in (2.0, 10.0, 298.4)])}"),
+             row("4.1", "r̂ of SVRG (random, reset): ρ ≤ 1; ρ = 298.4 [×10⁻²]", "0.21–0.32; 1.23",
+                 f"{span([svrg[r] for r in (0.5, 0.64, 0.8, 1.0)])}; {svrg[298.4]:.2f}"),
+             row("4.1", "r̂ of NFG-SVRG (random, reset) [×10⁻²]", "6.0–15.4", span(nfg.values(), "{:.1f}")),
+             row("4.1", "smallest r̂ of the three algorithms for each ρ", "SVRG for ρ < 1, ASA-SVRG for ρ ≥ 1", "; ".join(best)),
+             row("4.1", "ρ = 0.8: r̂ of SVRG vs ASA-SVRG [×10⁻²]; #grad/N to reach 10⁻¹²", "0.26 vs 0.42; 12.6 vs 12.0",
+                 f"{svrg[0.8]:.2f} vs {asa[0.8]:.2f}; {reach(ALGORITHM_CONFIGS['SVRG'], 0.8):.1f} vs "
+                 f"{reach(ALGORITHM_CONFIGS['ASA-SVRG'], 0.8):.1f}"),
+             row("4.1", "max r̂ of the two ASA-SVRG configurations; min r̂ of the three NFG-SVRG configurations [×10⁻²]",
+                 "1.38; 5.68", f"{max(hr(c, rho)[0] for c in ASA_CONFIGS for rho in mc.RHO_CONDITIONS) / 1e-2:.2f}; "
+                 f"{min(hr(c, rho)[0] for c in NFG_CONFIGS for rho in mc.RHO_CONDITIONS) / 1e-2:.2f}"),
+             row("4.1", "#grad/N to reach 10⁻¹²: ASA-SVRG (two configurations); NFG-SVRG (three)", "11.2–16.0; 20.0–30.4",
+                 f"{span([reach(c, rho) for c in ASA_CONFIGS for rho in mc.RHO_CONDITIONS], '{:.1f}')}; "
+                 f"{span([reach(c, rho) for c in NFG_CONFIGS for rho in mc.RHO_CONDITIONS], '{:.1f}')}"),
+             row("4.1", "ρ for which the average snapshot gives the smallest r̂ among the five SVRG configurations",
+                 "ρ ≥ 0.64 (continue for ρ ≤ 1, reset for ρ ≥ 2)", ", ".join(svrg_best)),
+             row("4.1", "ρ = 0.5: r̂ of SVRG (average, reset), (average, continue), (final) [×10⁻²]", "1.44, 0.16, 0.09",
+                 ", ".join(f"{hr(c, 0.5)[0] / 1e-2:.2f}" for c in
+                           (("SVRG_average", "snapshot"), ("SVRG_average", "last_iterate"), ("SVRG", "snapshot"))))]
+    d_avg = [reach(b, rho) - reach(a, rho) for a, b in AVERAGE_PAIRS for rho in mc.RHO_CONDITIONS]
+    d_rf = [reach(b, rho) - reach(a, rho) for a, b in RANDOM_FINAL_PAIRS for rho in mc.RHO_CONDITIONS]
+    d_298 = [reach(b, 298.4) - reach(a, 298.4) for a, b in RANDOM_FINAL_PAIRS]
+    rows += [row("4.1", "change in #grad/N to reach 10⁻¹² by the average gradient, average snapshot (all ρ, both starts)",
+                 "−5.0 to +2.6", span(d_avg, "{:+.1f}")),
+             row("4.1", "ρ = 298.4: SVRG (average) and ASA-SVRG, reset; continue", "9.0 and 11.6; 12.0 and 12.0",
+                 "; ".join(" and ".join(f"{reach(c, 298.4):.1f}" for c in pair) for pair in AVERAGE_PAIRS)),
+             row("4.1", "delay by the average gradient, random and final snapshots (all ρ); at ρ = 298.4", "4.4–17.8; 4.6–6.0",
+                 f"{span(d_rf, '{:.1f}')}; {span(d_298, '{:.1f}')}"),
+             row("4.1", "ρ = 298.4: SVRG (random, final); NFG-SVRG (random, final)", "18.6–19.2; 23.2–25.2",
+                 f"{span([reach(a, 298.4) for a, _ in RANDOM_FINAL_PAIRS], '{:.1f}')}; "
+                 f"{span([reach(b, 298.4) for _, b in RANDOM_FINAL_PAIRS], '{:.1f}')}")]
     return rows
 
 
-def correct_counts(runs: list, sampling: str) -> tuple:
+def accuracy_coincidence(runs: list, sampling: str) -> tuple:
     """
-    概要: 図1 の NFG-SVRG（random，reset）と ASA-SVRG（reset）について，$ \\rho = 298.4 $ の5シードの全ての評価点で
-        テストの正解数を比べる．
+    概要: 図1(B) の NFG-SVRG（random，reset）と ASA-SVRG（reset）について，$ \\rho = 298.4 $ の5シードの全ての評価点で
+        テストの正解数を比べる（`analysis_e13.accuracy_coincidence` と同じ．正解数の差も返す）．
     引数: runs (list of dict)．sampling (str)．
     戻り値: (n_equal, n_points, diffs, x_diff) の組．diffs は一致しない点の正解数の差の絶対値，x_diff はその点の #grad/N．
     """
-    nfg = mc.select_runs(runs, "NFG_SVRG_random", "snapshot", sampling, 298.4)
-    asa = mc.select_runs(runs, "ASA_SVRG", "snapshot", sampling, 298.4)
+    nfg = {r["seed"]: r for r in mc.select(runs, "NFG_SVRG_random", "snapshot", sampling, 298.4)}
     n_equal, n_points, diffs, x_diff = 0, 0, [], []
-    for a, b in zip(nfg, asa):
-        ca, cb = np.asarray(a["log"]["test_correct"]), np.asarray(b["log"]["test_correct"])
-        n_points += ca.size
-        n_equal += int(np.sum(ca == cb))
-        mask = ca != cb
-        diffs += list(np.abs(ca - cb)[mask])
-        x_diff += list(a["x"][mask])
+    for asa in mc.select(runs, "ASA_SVRG", "snapshot", sampling, 298.4):
+        a, b = asa["log"]["test_correct"], nfg[asa["seed"]]["log"]["test_correct"]
+        n = min(len(a), len(b))
+        n_equal += sum(a[i] == b[i] for i in range(n))
+        n_points += n
+        diffs += [abs(a[i] - b[i]) for i in range(n) if a[i] != b[i]]
+        x_diff += [asa["x"][i] for i in range(n) if a[i] != b[i]]
     return n_equal, n_points, diffs, x_diff
 
 
 def mushroom_accuracy(runs: list) -> list:
     """
-    概要: 図1(B) の正解数の一致（4.1節，回答書 B-4）と，random reshuffling の最後の外側ループのテスト精度（10構成，$ \\rho = 298.4 $）．
+    概要: 図1(B) の正解数の一致（4.1節，回答書 B-4）と，random reshuffling の最後の外側ループのテスト精度
+        （10構成，$ \\rho = 298.4 $，5シードの平均．`analysis_e13.final_accuracies`）．
     引数: runs (list of dict)．
     戻り値: rows (list of dict)．
     """
-    n_eq, n, diffs, x_diff = correct_counts(runs, "random_reshuffle")
-    n_eq_u, n_u, _, _ = correct_counts(runs, "uniform_with_replacement")
-    finals = [100 * np.mean([r["log"]["accuracy"][-1] for r in mc.select_runs(runs, c[1], c[2], "random_reshuffle", 298.4)])
-              for c in mc.CONFIGS]
+    n_eq, n, diffs, x_diff = accuracy_coincidence(runs, "random_reshuffle")
+    n_eq_u, n_u, _, _ = accuracy_coincidence(runs, "uniform_with_replacement")
+    finals = sorted({f"{100 * np.mean([r['log']['accuracy'][-1] for r in mc.select(runs, m, s, 'random_reshuffle', 298.4)]):.2f}"
+                     for _, m, s, _ in mc.CONFIGS})
     return [row("4.1, B-4", "NFG-SVRG vs ASA-SVRG (ρ = 298.4, random reshuffling): points with the same number of correct "
                 "test samples", "492 of 505", f"{n_eq} of {n}"),
             row("4.1, B-4", "the other points: difference in correct samples; #grad/N", "1–7; 4–10",
                 f"{span(diffs, '{:.0f}')}; {span(x_diff, '{:.0f}')}"),
             row("4.1, B-4", "same comparison under uniform sampling", "345 of 505", f"{n_eq_u} of {n_u}"),
-            row("4.1", "test accuracy at the last outer loop (mean over the seeds), ten configurations, random reshuffling, ρ = 298.4 [%]",
-                "88.66", span(finals))]
+            row("4.1", "test accuracy at the last outer loop (mean over the seeds), ten configurations, random reshuffling, "
+                "ρ = 298.4 [%]", "88.66 for all", ", ".join(finals))]
+
+
+def mushroom_floors(runs: list) -> list:
+    """
+    概要: 独立一様サンプリングの観測された誤差床（表VII と同じ最後の20外側ループの算術平均）から導く4.1節の数値
+        （`analysis_e13.text_numbers` の床の範囲，SGD の床，SGD との比）と，構成の間の目的関数誤差の床の差．
+        $ \\sigma^{2}/K $ との比は `mushroom_gradient_variance.py` で求める．
+    引数: runs (list of dict)．
+    戻り値: rows (list of dict)．
+    """
+    def floor(config, rho, key):
+        return mc.mean_se([mc.tail_stat(r, key) for r in mc.select(runs, *config, "uniform_with_replacement", rho)])[0]
+
+    avg = mc.FLOOR_CONFIGS[1:]
+    obj = {rho: [floor(c, rho, "objective_gap") for c in avg] for rho in mc.UNIFORM_RHOS}
+    sgd = [floor(mc.SGD_CONFIG, rho, "objective_gap") for rho in mc.UNIFORM_RHOS]
+    low, high = min(min(v) for v in obj.values()), max(max(v) for v in obj.values())
+    return [row("4.1", "objective-error floor of NFG-SVRG and ASA-SVRG (five configurations, three ρ) [×10⁻⁴]", "1.4–1.8",
+                span([low / 1e-4, high / 1e-4], "{:.1f}")),
+            row("4.1", "objective-error floor of SGD [×10⁻⁴]", "8.4–85.1", span(np.array(sgd) / 1e-4, "{:.1f}")),
+            row("4.1", "SGD floor relative to those of NFG-SVRG and ASA-SVRG: min SGD / max others – max SGD / min others "
+                "(for each ρ)³", "about 5 to 50 times", f"{min(sgd) / high:.1f}–{max(sgd) / low:.1f} "
+                f"({min(g / max(obj[r]) for g, r in zip(sgd, mc.UNIFORM_RHOS)):.1f}–"
+                f"{max(g / min(obj[r]) for g, r in zip(sgd, mc.UNIFORM_RHOS)):.1f})"),
+            row("4.1", "difference of the objective-error floor among the five configurations, (max − min)/max for each ρ",
+                "up to about 20%", ", ".join(f"{1 - min(v) / max(v):.1%} (ρ = {rho:g})" for rho, v in obj.items()))]
 
 
 def mushroom_reset_continue(runs: list) -> list:
     """
-    概要: 表VII の ASA-SVRG の reset と continue の差（回答書 B-2.2）．6組（目的関数誤差と近似誤差 × 3つの $ \\rho $）の平均の
-        相対差と，同じ seed の目的関数誤差の外側ループごとの相対差の最大．
+    概要: 表VII の ASA-SVRG の reset と continue の比較（回答書 B-2.2）．
+        - ρ = 0.5 の近似誤差の床（5シードの平均 ± 標準誤差，表示の桁を増やした値）．
+        - 6組（目的関数誤差と近似誤差 × 3つの $ \\rho $）の床の平均の相対差 |reset − continue|/reset．
+        - 同じシードの目的関数誤差の，外側ループごとの相対差 |reset − continue|/reset の最大（$ s \\ge 1 $．論文の作業時の
+          確認と同じ定義）．
     引数: runs (list of dict)．
     戻り値: rows (list of dict)．
     """
     rel, per_loop, text_05 = [], [], ""
     for rho in mc.UNIFORM_RHOS:
-        reset = mc.select_runs(runs, "ASA_SVRG", "snapshot", "uniform_with_replacement", rho)
-        cont = mc.select_runs(runs, "ASA_SVRG", "last_iterate", "uniform_with_replacement", rho)
+        reset = mc.select(runs, "ASA_SVRG", "snapshot", "uniform_with_replacement", rho)
+        cont = mc.select(runs, "ASA_SVRG", "last_iterate", "uniform_with_replacement", rho)
         for key in ("objective_gap", "approx_error"):
-            a, b = [mc.tail_mean(r, key) for r in reset], [mc.tail_mean(r, key) for r in cont]
-            rel.append(abs(np.mean(a) - np.mean(b)) / np.mean(a))
+            (ma, sa, _), (mb, sb, _) = (mc.mean_se([mc.tail_stat(r, key) for r in rs]) for rs in (reset, cont))
+            rel.append(abs(ma - mb) / ma)
             if rho == 0.5 and key == "approx_error":
-                (ma, sa), (mb, sb) = mean_se(a), mean_se(b)
                 text_05 = f"({ma / 1e-4:.4f} ± {sa / 1e-4:.4f}) vs ({mb / 1e-4:.4f} ± {sb / 1e-4:.4f}) × 10⁻⁴"
         for r, c in zip(reset, cont):
-            ga, gb = np.asarray(r["log"]["objective_gap"][1:]), np.asarray(c["log"]["objective_gap"][1:])
-            per_loop.append(np.max(np.abs(ga - gb) / np.maximum(ga, gb)))
+            ga = np.asarray(r["log"]["objective_gap"][1:], dtype=np.float64)
+            gb = np.asarray(c["log"]["objective_gap"][1:], dtype=np.float64)
+            per_loop.append(float(np.max(np.abs(ga - gb) / ga)))
     return [row("B-2.2", "ASA-SVRG approximation-error floor, ρ = 0.5: reset vs continue",
                 "(4.4280 ± 0.1769) vs (4.4279 ± 0.1770) × 10⁻⁴", text_05),
-            row("B-2.2", "relative difference between the means of reset and continue (six pairs)", "5 × 10⁻⁶ – 2 × 10⁻³",
+            row("B-2.2", "relative difference between the floors of reset and continue (six pairs)", "5 × 10⁻⁶ to 2 × 10⁻³",
                 span(rel, "{:.0e}")),
-            row("B-2.2", "max relative difference of the objective error of the same seed in an outer loop",
-                "up to about 30%", f"{np.max(per_loop):.0%}")]
-
-
-def mushroom_reach(runs: list) -> list:
-    """
-    概要: 全勾配を平均勾配に置き換えたときの，$ 10^{-12} $ に達する $ \\#\\mathrm{grad}/N $ の変化（表VI から．4.1節）．
-        average は SVRG（average，X）→ ASA-SVRG（X），random・final は SVRG → NFG-SVRG の同じスナップショット・開始点の差である．
-    引数: runs (list of dict)．
-    戻り値: rows (list of dict)．
-    """
-    pairs = {"average": [("SVRG_average", "ASA_SVRG", s) for s in ("snapshot", "last_iterate")],
-             "random/final": [("SVRG_random", "NFG_SVRG_random", s) for s in ("snapshot", "last_iterate")]
-             + [("SVRG", "NFG_SVRG", "snapshot")]}
-
-    def reach(method, start, rho):
-        return np.mean([mc.reach_grad_n(r) for r in mc.select_runs(runs, method, start, "random_reshuffle", rho)])
-
-    changes = {k: [reach(b, s, rho) - reach(a, s, rho) for a, b, s in v for rho in mc.RHO_CONDITIONS]
-               for k, v in pairs.items()}
-    return [row("4.1", "change in #grad/N to reach 10⁻¹² by the average gradient, average snapshot", "−5.0 to +2.6",
-                span(changes["average"], "{:+.1f}")),
-            row("4.1", "same, random and final snapshots", "+4.4 to +17.8", span(changes["random/final"], "{:+.1f}"))]
+            row("B-2.2", "max relative difference of the objective error of the same seed in an outer loop²",
+                "up to about 30%", f"{max(per_loop):.0%}")]
 
 
 def mushroom_values() -> list:
@@ -258,9 +288,9 @@ def mushroom_values() -> list:
     引数: なし．
     戻り値: rows (list of dict)．
     """
-    runs = load_mushroom()
-    return (mushroom_constants() + mushroom_rates(runs) + mushroom_accuracy(runs) + mushroom_reset_continue(runs)
-            + mushroom_reach(runs))
+    runs = mc.load_runs(os.path.join(RESULTS, "mushroom"))
+    return (mushroom_constants(runs) + mushroom_rates(runs) + mushroom_accuracy(runs) + mushroom_floors(runs)
+            + mushroom_reset_continue(runs))
 
 
 # ---------------------------------------------------------------- 4.2節（CIFAR-10，ミニバッチ128）
@@ -387,7 +417,9 @@ def epoch_time(log_path: str) -> float:
 
 def time_table() -> tuple:
     """
-    概要: 表XI の1エポックの時間と，繰り返しの計測の（最大 − 最小）÷ 平均の最大を求める．ImageWoof・ミニバッチ128 は図3 の実行．
+    概要: 表XI の1エポックの時間と，繰り返しの計測の（最大 − 最小）÷ 平均の最大を求める．ImageWoof・ミニバッチ128 の表の値は
+        図3 の実行から求める．繰り返しの計測の差は，論文の表の作成時（`make_report095_time_table.py`）と同じく，3回ずつ計測した
+        全ての組（ImageWoof・ミニバッチ128 の計測を含む 2 × 3 × 4 = 24 組）で求める．
     引数: なし．
     戻り値: (times, spread) の組．times は {(データセット, ミニバッチ): {列名: 秒}}，spread は (最大の比, 設定の説明) の組．
     """
@@ -395,21 +427,22 @@ def time_table() -> tuple:
     for dataset, bs in ((d, b) for d in ("cifar10", "imagewoof") for b in (32, 128, 512)):
         cells = {}
         for label, column, _ in TIME_METHODS:
-            if (dataset, bs) == ("imagewoof", 128):
-                per_seed = [float(np.median(np.diff(np.asarray(r["elapsed_time"])[1:]))) for r in walltime_runs(label)]
-                cells[column] = float(np.mean(per_seed))
-                continue
             root = os.path.join(RESULTS, dataset, IMAGE_CONDITION.format(bs), "epoch_time", label)
             reps = [epoch_time(os.path.join(root, f"rep{r}", "log.json")) for r in range(TIME_REPEATS)]
             spreads.append(((max(reps) - min(reps)) / np.mean(reps), f"{dataset}, mini-batch {bs}, {column}"))
-            cells[column] = float(np.mean(reps))
+            if (dataset, bs) == ("imagewoof", 128):
+                per_seed = [float(np.median(np.diff(np.asarray(r["elapsed_time"])[1:]))) for r in walltime_runs(label)]
+                cells[column] = float(np.mean(per_seed))
+            else:
+                cells[column] = float(np.mean(reps))
         times[(dataset, bs)] = cells
     return times, max(spreads)
 
 
 def sgd_interval_two() -> list:
     """
-    概要: SGD の揺らぎ（表X の定義）を評価点1つおき（間隔2．偶数番目と奇数番目の2通り）で計算し直した値（4.4節，回答書 A-3.2）．
+    概要: SGD の揺らぎ（表X の定義）を評価点1つおき（間隔2．偶数番目と奇数番目の2通り）で計算し直した値（4.4節，回答書 A-3.2．
+        E13 の集計の `sgd_fluctuation_table` と同じ）．
     引数: なし．
     戻り値: values (list of float)．ミニバッチ128・512 の4設定 × 2通りの，5シードの平均 [ポイント]．
     """
@@ -472,17 +505,27 @@ def batch_size_values() -> list:
     times, spread = time_table()
     per_grad = [times[k][col] / n / (times[k]["SGD"] / 1) - 1 for k in times for _, col, n in TIME_METHODS[1:]]
     asa_svrg = {k: times[k]["ASA-SVRG"] / times[k]["SVRG"] for k in times}
+    def fluct(method):
+        # 本文の範囲は，表X の表示の桁（0.01）に丸めた値の範囲である
+        return span([round(fig_batch_sizes.find(agg, d, b, method)["change"][0], 2) for d, b in settings])
+
     rows = [row("4.4", "ASA-SVRG (continue) − SGD, mini-batch 128 and 512 [points]", "−1.0 to +3.3", span(vs_sgd, "{:+.1f}")),
             row("4.4", "ASA-SVRG (continue) − SVRG [points]", "3.5–9.1", span(vs_svrg, "{:.1f}")),
             row("4.4", "ASA-SVRG (continue) − ASA-SVRG (reset) [points]", "3.9–8.6", span(vs_reset, "{:.1f}")),
             row("4.4, A-3.2", "fluctuation of SGD with evaluation interval 2, mini-batch 128 and 512 [points]¹", "0.19–2.83",
-                span(sgd_interval_two()))]
+                span(sgd_interval_two())),
+            row("4.4", "fluctuation (Table X), mini-batch 128 and 512: ASA-SVRG (continue); SGD; SVRG; NFG-SVRG [points]",
+                "0.09–0.22; 0.20–3.05; 0.88–1.68; 1.94–2.59",
+                "; ".join(fluct(m) for m in ("ASA_SVRG", "SGD", "SVRG", "NFG_SVRG"))),
+            row("4.4", "fluctuation (Table X), mini-batch 128 and 512: ASA-SVRG (reset) [points]", "0.12–0.45",
+                fluct("ASA_SVRG_reset"))]
     rows += [row("4.4", "time per epoch divided by the gradient computations per epoch, relative to SGD", "−12% to +19%",
                  span(np.array(per_grad) * 100, "{:+.0f}%")),
              row("4.4, A-1", "time per epoch, ASA-SVRG / SVRG (all settings)", "0.59–0.74", span(asa_svrg.values())),
              row("5", "same, mini-batch 128 and 512", "0.59–0.72",
                  span([v for (_, b), v in asa_svrg.items() if b != 32])),
-             row("4.4", "max − min of the repeated measurements relative to their mean", "within 10%", f"{spread[0]:.2%} ({spread[1]})")]
+             row("4.4", "max − min of the three repeated measurements relative to their mean (max over the 24 cases)",
+                 "within 10%", f"{spread[0]:.0%} ({spread[0]:.2%}, {spread[1]})")]
     for method, name, paper in (("ASA_SVRG_reset", "ASA-SVRG (reset)", "2 of 5; 10²–10⁶"),
                                 ("ASA_SVRG", "ASA-SVRG (continue)", "3 of 5; 10⁴–10⁵")):
         n_term, finals = divergence("CIFAR-10", 32, method)
@@ -537,23 +580,38 @@ def appendix_values() -> list:
             row("B.1", "a9a (MSE): test accuracy at #grad/N = 30, ASA-SVRG (continue) [%]", "79.3",
                 f"{acc30['ASA-SVRG (continue)']:.1f} (seeds: "
                 + ", ".join(f"{100 * at_grad(r, 'accuracy', 30):.1f}" for r in cont) + ")")]
-    # #grad/N = 30 で精度が 80% 未満の seed について，精度が #grad/N = 30 の値から 0.5 ポイント以内に留まった最後の点
-    stalled = [r for r in cont if at_grad(r, "accuracy", 30) < 0.8]
-    stall_end = []
-    for r in stalled:
-        acc = np.asarray(r["log"]["accuracy"])
-        inside = np.nonzero(np.abs(acc - at_grad(r, "accuracy", 30)) <= 0.005)[0]
-        last = r["x"][inside[-1]]
-        stall_end.append("stopped (to the end)" if inside[-1] == acc.size - 1 else f"stalled until {last:.0f}")
+    # #grad/N = 30 で精度が 80% 未満の seed の内訳（論文の作業時の確認と同じ見方）：
+    # 停止は，最後の評価点の勾配のノルムの2乗が 10⁻¹² 未満（MSE 損失の勾配が消えた）の seed である．
+    # 停滞は，それ以外の seed で，#grad/N = 30 を含み精度が #grad/N = 30 の値から 1 ポイント以内に留まる評価点の連続する区間である．
+    status = []
+    for seed, r in enumerate(cont):
+        acc30 = at_grad(r, "accuracy", 30)
+        if acc30 >= 0.8:
+            continue
+        grad_last = float(r["log"]["grad_norm_sq"][-1])
+        if grad_last < 1e-12:
+            status.append(f"seed {seed}: stopped at {100 * acc30:.1f}% (‖∇f‖² = {grad_last:.0e} at the end)")
+            continue
+        acc = np.asarray(r["log"]["accuracy"], dtype=np.float64)
+        i30 = int(np.nonzero(r["x"] <= 30 + 1e-9)[0][-1])
+        inside = np.abs(acc - acc30) <= 0.01
+        lo, hi = i30, i30
+        while lo > 0 and inside[lo - 1]:
+            lo -= 1
+        while hi < acc.size - 1 and inside[hi + 1]:
+            hi += 1
+        status.append(f"seed {seed}: stalled at about {100 * acc30:.0f}% for #grad/N = {r['x'][lo]:.0f}–{r['x'][hi]:.0f}, "
+                      f"{100 * acc[hi + 1]:.1f}% at {r['x'][hi + 1]:.0f}")
     rows.append(row("B.1", "a9a (MSE), ASA-SVRG (continue): seeds below 80% at #grad/N = 30",
-                    "two stopped; one stalled at about 76% until about 42", ", ".join(stall_end)))
+                    "two stopped; one stalled at about 76% until #grad/N ≈ 42", "; ".join(status)))
     for dataset, bs, budget in (("CIFAR-10", 32, 20), ("ImageWoof", 32, 30)):
         setting = next(s for s in nonconvex_results.NONCONVEX_SETTINGS if s[0] == dataset and s[3] == bs)
         for method in ("ASA_SVRG", "ASA_SVRG_reset", "NFG_SVRG"):
             logs = nonconvex_results.load_logs(fig_batch_sizes.method_dir(_REPO_ROOT, setting, method)[0])
             x, mean, _ = fig_batch_sizes.curve(logs, "test_accuracy", setting[2], 0.0, budget)
             i = int(np.argmax(mean))
-            err = max(np.nanmax(np.asarray(l["approx_error"], dtype=np.float64)) for l in logs.values())
+            # 近似誤差の最大は seed ごとに求めて範囲を示す（論文の作業時の確認と同じ）
+            err = [float(np.nanmax(np.asarray(l["approx_error"], dtype=np.float64))) for l in logs.values()]
             if (dataset, method) == ("ImageWoof", "NFG_SVRG"):
                 late = mean[x >= budget / 3]
                 rows.append(row("B.3", "ImageWoof, mini-batch 32, NFG-SVRG: mean test accuracy for #grad/N ≥ 10 [%]",
@@ -562,19 +620,20 @@ def appendix_values() -> list:
             rows.append(row("B.2" if dataset == "CIFAR-10" else "B.3",
                             f"{dataset}, mini-batch 32, {fig_batch_sizes.RESULT_LABELS[method]}: peak of the mean test "
                             "accuracy [%] at #grad/N; max approximation error", PAPER_PEAKS[(dataset, method)],
-                            f"{100 * mean[i]:.1f} at {x[i]:.0f}; {err:.1e}"))
+                            f"{100 * mean[i]:.1f} at {x[i]:.0f}; per seed {span(err, '{:.1e}')}"))
     setting = next(s for s in nonconvex_results.NONCONVEX_SETTINGS if s[0] == "CIFAR-10" and s[3] == 32)
     nfg = nonconvex_results.load_logs(fig_batch_sizes.method_dir(_REPO_ROOT, setting, "NFG_SVRG")[0])
     svrg = nonconvex_results.load_logs(fig_batch_sizes.method_dir(_REPO_ROOT, setting, "SVRG")[0])
+    # 予算の終わりの勾配のノルムの比（論文の作業時の確認と同じ定義）：NFG-SVRG は記録の最後の評価点
+    # （ログの #grad/N = 24），SVRG はログの oracle_calls/N がそれ以下の最後の評価点（22）である
     ratios = []
     for seed in nfg:
-        xa = grad_per_n(nfg[seed]["oracle_calls"], 50000)
-        xb = grad_per_n(svrg[seed]["oracle_calls"], 50000)
-        ia, ib = int(np.nonzero(xa <= 20 + 1e-9)[0][-1]), int(np.nonzero(xb <= 20 + 1e-9)[0][-1])
-        ratios.append(np.sqrt(nfg[seed]["full_grad_norm_sq"][ia] / svrg[seed]["full_grad_norm_sq"][ib]))
+        xa = np.asarray(nfg[seed]["oracle_calls"], dtype=np.float64) / 50000
+        xb = np.asarray(svrg[seed]["oracle_calls"], dtype=np.float64) / 50000
+        ib = int(np.nonzero(xb <= xa[-1] + 1e-9)[0][-1])
+        ratios.append(np.sqrt(nfg[seed]["full_grad_norm_sq"][-1] / svrg[seed]["full_grad_norm_sq"][ib]))
     rows.append(row("B.2", "CIFAR-10, mini-batch 32: ‖∇f(z_s)‖ of NFG-SVRG / SVRG at the end of the budget (per seed)",
-                    "about 1/400–1/700", "1/" + span([1 / r for r in ratios], "{:.0f}")
-                    + f" (ratio of the seed means: 1/{np.mean([1 / r for r in ratios]):.0f})"))
+                    "about 1/400–1/700", "1/" + span([1 / r for r in ratios], "{:.0f}")))
     return rows
 
 
@@ -620,7 +679,14 @@ def main() -> None:
         lines += [f"## {title}", ""] + to_markdown(function()) + [""]
     lines += ["¹ For ImageWoof with mini-batch size 128, the value in the paper (2.83) was computed from an earlier SGD run "
               "with the same setting, whose fluctuation in Table X (3.05 ± 0.17) is the same as that of the SGD run in "
-              "`results/` (the run of Fig. 3); with the latter, the two offsets give 2.76 and 2.86.", ""]
+              "`results/` (the run of Fig. 3); with the latter, the two offsets give 2.76 and 2.86.",
+              "",
+              "² The value in the reply (about 30%, 0.31 before rounding) was computed when all five seeds used the constants of "
+              "seed 0; with the per-seed constants in `results/`, the same definition, |reset − continue| / reset, gives 32%.",
+              "",
+              "³ The first range divides the smallest and largest SGD floors by the largest and smallest floors of the five "
+              "configurations over all three values of ρ, as in the computation used for the paper; the range in parentheses "
+              "compares the floors at the same ρ.", ""]
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))

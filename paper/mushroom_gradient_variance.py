@@ -7,7 +7,8 @@ Mushroom（L2正則化付きロジスティック回帰）の最適解 w* にお
 - 観測された床は，試行ごとの最後の20外側ループの算術平均（論文の表VII と同じ定義）である．平均勾配を使う5構成
   （NFG-SVRG の random・reset，random・continue，final と ASA-SVRG の reset，continue）と ρ = 0.5，1，298.4 について，
   シードごとに 近似誤差の床 ÷ (σ²/K) を求めて5シードで平均する（論文の「1.07〜1.18倍」）．
-- 目的関数誤差の床について，SGD と NFG-SVRG・ASA-SVRG の比（論文の「5〜50倍」）と，構成の間の差（論文の「最大で約20%」）も求める．
+- 目的関数誤差の床について，SGD と NFG-SVRG・ASA-SVRG の比（論文の「約5〜50倍」．ρ ごとの比と，論文の数値を求めた集計と同じ
+  全体の最小・最大による比）と，構成の間の差（論文の「最大で約20%」）も求める．
 
 学習は行わない．
 
@@ -191,6 +192,8 @@ def format_report(variances: dict, rows: list, sgd: dict) -> list:
     for rho, value in sgd.items():
         sub = [r["obj"] for r in rows if r["rho"] == rho]
         lines.append(f"| {rho:g} | {value:.3e} | {value / max(sub):.1f} | {value / min(sub):.1f} |")
+    lines += ["", "論文の数値を求めた集計（E13 の集計）と同じく，SGD の床の最小と最大を，5構成 × 3 ρ の床の最大と最小で割ると "
+              f"{min(sgd.values()) / max(objs):.1f}〜{max(sgd.values()) / min(objs):.1f} 倍である（論文の「約5〜50倍」）．"]
     return lines
 
 

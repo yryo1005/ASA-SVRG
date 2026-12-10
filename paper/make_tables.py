@@ -32,19 +32,18 @@ import fig_batch_sizes  # noqa: E402
 import fig_cifar10_bs128  # noqa: E402
 import mushroom_configs as mc  # noqa: E402
 import nonconvex_results  # noqa: E402
-from grad_count import grad_per_n  # noqa: E402
 
-# 表V〜VII の行：(mushroom_configs.CONFIGS の表示名, Method, Snapshot, Inner start)
-MUSHROOM_ROWS = [("SVRG / random / reset", "SVRG", "random", "reset"),
-                 ("SVRG / random / continue", "SVRG", "random", "continue"),
-                 ("SVRG / final / reset = continue", "SVRG", "final", "reset (= continue)"),
-                 ("SVRG / average / reset", "SVRG", "average", "reset"),
-                 ("SVRG / average / continue", "SVRG", "average", "continue"),
-                 ("NFG-SVRG / random / reset", "NFG-SVRG", "random", "reset"),
-                 ("NFG-SVRG / random / continue", "NFG-SVRG", "random", "continue"),
-                 ("NFG-SVRG / final / reset = continue", "NFG-SVRG", "final", "reset (= continue)"),
-                 ("ASA-SVRG / average / reset", "ASA-SVRG", "average", "reset"),
-                 ("ASA-SVRG / average / continue", "ASA-SVRG", "average", "continue")]
+# 表V〜VII の行：(手法名, inner_start, Method, Snapshot, Inner start)
+MUSHROOM_ROWS = [("SVRG_random", "snapshot", "SVRG", "random", "reset"),
+                 ("SVRG_random", "last_iterate", "SVRG", "random", "continue"),
+                 ("SVRG", "snapshot", "SVRG", "final", "reset (= continue)"),
+                 ("SVRG_average", "snapshot", "SVRG", "average", "reset"),
+                 ("SVRG_average", "last_iterate", "SVRG", "average", "continue"),
+                 ("NFG_SVRG_random", "snapshot", "NFG-SVRG", "random", "reset"),
+                 ("NFG_SVRG_random", "last_iterate", "NFG-SVRG", "random", "continue"),
+                 ("NFG_SVRG", "snapshot", "NFG-SVRG", "final", "reset (= continue)"),
+                 ("ASA_SVRG", "snapshot", "ASA-SVRG", "average", "reset"),
+                 ("ASA_SVRG", "last_iterate", "ASA-SVRG", "average", "continue")]
 # 表IX〜XI の列（fig_batch_sizes の手法のキー）
 NONCONVEX_COLUMNS = [("SGD", "SGD"), ("SVRG", "SVRG"), ("NFG_SVRG", "NFG-SVRG"),
                      ("ASA_SVRG_reset", "ASA-SVRG (reset)"), ("ASA_SVRG", "ASA-SVRG (continue)")]
@@ -55,97 +54,34 @@ TIME_REPEATS = 3
 IMAGE_CONDITION = "bs{}_lr0.001_lambda0.0005"
 
 
-def pm(values, scale: float = 1.0, digits: int = 2, mark: str = "") -> str:
-    """
-    概要: 値の列の平均 ± 標準誤差を単位 `scale` で割った文字列にする（None と NaN は除く）．
-    引数: values (iterable)．scale (float)．digits (int)．mark (str)．値の後に付ける記号．
-    戻り値: text (str)．値が無ければ "—"．
-    """
-    mean, se, n = mc.mean_se(values)
-    if n == 0:
-        return "—"
-    return f"{mean / scale:.{digits}f} ± {se / scale:.{digits}f}{mark}"
-
-
-def load_mushroom_runs() -> list:
-    """
-    概要: Mushroom の全試行を読み込み，横軸を論文の数え方の $ \\#\\mathrm{grad}/N $ にする
-        （SVRG 系の評価点は $ 3s $，NFG-SVRG・ASA-SVRG は $ 2s $．`grad_count.grad_per_n`）．
-    引数: なし．
-    戻り値: runs (list of dict)．
-    """
-    runs = mc.load_runs(os.path.join(_REPO_ROOT, "results", "mushroom"))
-    for run in runs:
-        run["x"] = grad_per_n(run["log"]["oracle_calls"], run["config"]["N_train"])
-    return runs
-
-
-def config_of(label: str) -> tuple:
-    """
-    概要: 構成の表示名から，手法名と `inner_start` を返す．
-    引数: label (str)．
-    戻り値: (method, inner_start) の組．
-    """
-    for name, method, inner_start, _ in mc.CONFIGS:
-        if name == label:
-            return method, inner_start
-    raise KeyError(label)
-
-
-def selected_runs(runs: list, label: str, sampling: str, rho: float) -> list:
+def five_runs(runs: list, method: str, inner_start, sampling: str, rho: float) -> list:
     """
     概要: 1つの構成・サンプリング方式・$ \\rho $ の5シードの試行を返す．
-    引数: runs (list of dict)．label (str)．sampling (str)．rho (float)．
+    引数: runs (list of dict)．method (str)．inner_start (str または None)．sampling (str)．rho (float)．
     戻り値: selected (list of dict)．
     """
-    method, inner_start = config_of(label)
-    selected = mc.select_runs(runs, method, inner_start, sampling, rho)
-    assert len(selected) == 5, (label, sampling, rho, len(selected))
+    selected = mc.select(runs, method, inner_start, sampling, rho)
+    assert len(selected) == 5, (method, inner_start, sampling, rho, len(selected))
     return selected
-
-
-def hat_r_two_points(run: dict):
-    """
-    概要: $ \\Delta_{s} > 10^{-12} $ が外側ループ1・2の2点だけのシードについて，$ \\hat{r} = \\Delta_{2}/\\Delta_{1} $ を返す．
-    引数: run (dict)．
-    戻り値: hat_r (float) または None．
-    """
-    delta = run["log"]["objective_gap"]
-    if [d > mc.HAT_R_THRESHOLD for d in delta[1:4]] != [True, True, False]:
-        return None
-    return float(delta[2] / delta[1])
-
-
-def hat_r_cell(selected: list) -> str:
-    """
-    概要: 表V のセル．全シードで3点以上の最小二乗ができない場合は，2点から求めた値に ¶ を付ける（論文と同じ）．
-    引数: selected (list of dict)．
-    戻り値: cell (str)．
-    """
-    values = [mc.hat_r_lsq(r) for r in selected]
-    if any(v is not None for v in values):
-        return pm(values, 1e-2, 2)
-    two = [hat_r_two_points(r) for r in selected]
-    return pm(two, 1e-2, 2, "¶") if all(v is not None for v in two) else "—"
 
 
 def table_v(runs: list) -> list:
     """
-    概要: 表V（$ \\hat{r} $［$ \\times 10^{-2} $］，random reshuffling）を作る．
+    概要: 表V（$ \\hat{r} $［$ \\times 10^{-2} $］，random reshuffling）を作る．セルは `mushroom_configs.hat_r_cell`．
+        学習率はシードごとに異なる（定数をシードの学習データから求める）ため，5シードの平均を示す（論文の mean η）．
     引数: runs (list of dict)．
     戻り値: lines (list of str)．
     """
     rhos = mc.RHO_CONDITIONS
-    # η はシードごとに異なる（定数をシードの学習データから求める）ため，5シードの平均を示す（論文の mean η）
-    etas = [float(np.mean([r["config"]["eta"] for r in selected_runs(runs, MUSHROOM_ROWS[0][0], "random_reshuffle", rho)]))
+    etas = [mc.mean_se([r["config"]["eta"] for r in five_runs(runs, "SVRG_random", "snapshot", "random_reshuffle", rho)])[0]
             for rho in rhos]
     lines = ["## Table V: Empirical contraction factor r̂ [×10⁻²] on Mushroom (random reshuffling)", "",
              "| Method | Snapshot | Inner start | " + " | ".join(f"ρ = {r:g}" for r in rhos) + " |",
              "|---|---|---|" + "---:|" * len(rhos),
              "| | | mean η [×10⁻³] | " + " | ".join(f"{e / 1e-3:.2f}" for e in etas) + " |"]
-    for label, method, snapshot, start in MUSHROOM_ROWS:
-        cells = [hat_r_cell(selected_runs(runs, label, "random_reshuffle", rho)) for rho in rhos]
-        lines.append(f"| {method} | {snapshot} | {start} | " + " | ".join(cells) + " |")
+    for method, start, name, snapshot, start_name in MUSHROOM_ROWS:
+        cells = [mc.hat_r_cell(five_runs(runs, method, start, "random_reshuffle", rho)) for rho in rhos]
+        lines.append(f"| {name} | {snapshot} | {start_name} | " + " | ".join(cells) + " |")
     lines += ["", "¶: Δ_s falls below 10⁻¹² at s = 3, so r̂ is computed from the two points as Δ₂/Δ₁.", ""]
     return lines
 
@@ -153,6 +89,7 @@ def table_v(runs: list) -> list:
 def table_vi(runs: list) -> list:
     """
     概要: 表VI（random reshuffling で目的関数誤差が $ 10^{-12} $ 以下になる $ \\#\\mathrm{grad}/N $）を作る．
+        セルは `mushroom_configs.reach_cell`．
     引数: runs (list of dict)．
     戻り値: lines (list of str)．
     """
@@ -160,55 +97,37 @@ def table_vi(runs: list) -> list:
     lines = ["## Table VI: #grad/N required to reach an objective error of 10⁻¹² on Mushroom (random reshuffling)", "",
              "| Method | Snapshot | Inner start | " + " | ".join(f"ρ = {r:g}" for r in rhos) + " |",
              "|---|---|---|" + "---:|" * len(rhos)]
-    for label, method, snapshot, start in MUSHROOM_ROWS:
-        cells = []
-        for rho in rhos:
-            reach = [mc.reach_grad_n(r, mc.HAT_R_THRESHOLD) for r in selected_runs(runs, label, "random_reshuffle", rho)]
-            assert all(v is not None for v in reach), (label, rho)
-            cells.append(pm(reach, 1.0, 1))
-        lines.append(f"| {method} | {snapshot} | {start} | " + " | ".join(cells) + " |")
+    for method, start, name, snapshot, start_name in MUSHROOM_ROWS:
+        cells = [mc.reach_cell(five_runs(runs, method, start, "random_reshuffle", rho)) for rho in rhos]
+        lines.append(f"| {name} | {snapshot} | {start_name} | " + " | ".join(cells) + " |")
     return lines + [""]
-
-
-def sgd_uniform_floor(rho: float) -> list:
-    """
-    概要: SGD の一様サンプリングの目的関数誤差の床（最後の20外側ループの算術平均）をシードごとに返す．
-    引数: rho (float)．
-    戻り値: values (list of float)．
-    """
-    pattern = os.path.join(_REPO_ROOT, "results", "mushroom", f"uniform_with_replacement_rho{rho}", "SGD", "*",
-                           "log.json")
-    paths = sorted(glob.glob(pattern))
-    assert len(paths) == 5, (rho, len(paths))
-    floors = []
-    for path in paths:
-        with open(path) as f:
-            gap = np.asarray(json.load(f)["objective_gap"], dtype=np.float64)
-        gap = gap[np.isfinite(gap)]
-        floors.append(float(np.mean(gap[-mc.TAIL_WINDOW:])))
-    return floors
 
 
 def table_vii(runs: list) -> list:
     """
-    概要: 表VII（独立一様サンプリングの誤差床［$ \\times 10^{-4} $］）を作る．誤差床は試行ごとの最後の20外側ループの算術平均である．
-        全勾配の SVRG は近似誤差が恒等的に0で，目的関数誤差も丸め誤差の水準まで下がるため，論文と同じく表から除く．
+    概要: 表VII（独立一様サンプリングの観測された誤差床［$ \\times 10^{-4} $］）を作る．誤差床は試行ごとの最後の20外側ループの
+        算術平均（`mushroom_configs.tail_stat`）である．行は SGD と平均勾配を使う5構成（`mushroom_configs.FLOOR_CONFIGS`）．
+        全勾配の SVRG は近似誤差が恒等的に0で，目的関数誤差も丸め誤差の水準まで下がるため，論文と同じく表に含めない．
     引数: runs (list of dict)．
     戻り値: lines (list of str)．
     """
     rhos = mc.UNIFORM_RHOS
+    names = {(m, s): (name, snapshot, start_name) for m, s, name, snapshot, start_name in MUSHROOM_ROWS}
+    names[mc.SGD_CONFIG] = ("SGD", "—", "—")
     head = " | ".join(f"Obj. (ρ = {r:g}) | Approx. (ρ = {r:g})" for r in rhos)
-    lines = ["## Table VII: Error floors [×10⁻⁴] on Mushroom (independent uniform sampling)", "",
-             f"| Method | Snapshot | Inner start | {head} |", "|---|---|---|" + "---:|" * (2 * len(rhos)),
-             "| SGD | — | — | " + " | ".join(f"{pm(sgd_uniform_floor(r), 1e-4, 1)} | —" for r in rhos) + " |"]
-    for label, method, snapshot, start in MUSHROOM_ROWS:
+    lines = ["## Table VII: Observed error floors [×10⁻⁴] on Mushroom (independent uniform sampling)", "",
+             f"| Method | Snapshot | Inner start | {head} |", "|---|---|---|" + "---:|" * (2 * len(rhos))]
+    for method, start in mc.FLOOR_CONFIGS:
         cells = []
-        if method == "SVRG":
-            continue
         for rho in rhos:
-            selected = selected_runs(runs, label, "uniform_with_replacement", rho)
-            cells += [pm([mc.tail_mean(r, key) for r in selected], 1e-4, 2) for key in ("objective_gap", "approx_error")]
-        lines.append(f"| {method} | {snapshot} | {start} | " + " | ".join(cells) + " |")
+            selected = five_runs(runs, method, start, "uniform_with_replacement", rho)
+            if method == "SGD":
+                cells += [mc.fmt_mse([mc.tail_stat(r, "objective_gap") for r in selected], 1e-4, 1), "—"]
+            else:
+                cells += [mc.fmt_mse([mc.tail_stat(r, key) for r in selected], 1e-4)
+                          for key in ("objective_gap", "approx_error")]
+        name, snapshot, start_name = names[(method, start)]
+        lines.append(f"| {name} | {snapshot} | {start_name} | " + " | ".join(cells) + " |")
     return lines + ["", "SVRG is omitted: its approximation error is identically zero and its objective error decreases to "
                         "the level of rounding error in all five configurations.", ""]
 
@@ -342,7 +261,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", default=os.path.join(_THIS_DIR, "tables", "tables.md"))
     args = parser.parse_args()
-    runs = load_mushroom_runs()
+    runs = mc.load_runs(os.path.join(_REPO_ROOT, "results", "mushroom"))
     lines = ["# Tables V–XI of the paper", "",
              "Generated by `python paper/make_tables.py` from the logs in `results/`. "
              "Each cell is the mean ± standard error over five seeds.", ""]
